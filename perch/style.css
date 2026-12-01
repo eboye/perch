@@ -54,6 +54,40 @@
   color: alpha(currentColor, 0.65);
 }
 
+/* Gaps in a post: avatar | post, and icon | count in its buttons (and before the view count). */
+box.tweet-main {
+  border-spacing: 12px;
+}
+
+box.tweet-action-box {
+  border-spacing: 6px;
+}
+
+box.tweet-views {
+  margin-left: 10px;
+}
+
+/* Phone width (the window's "compact" class, see window.py): tighter posts and buttons. */
+window.compact .tweet-list > row.tweet {
+  padding: 10px 12px;
+}
+
+window.compact .tweet-action {
+  padding: 2px 5px;
+}
+
+window.compact box.tweet-main {
+  border-spacing: 10px;
+}
+
+window.compact box.tweet-action-box {
+  border-spacing: 4px;
+}
+
+window.compact box.tweet-views {
+  margin-left: 2px;
+}
+
 .tweet-action.liked {
   color: var(--destructive-color);
 }
@@ -469,6 +503,31 @@ button.link-card-small picture {
   padding: 1px 7px;
   border-radius: 6px;
   background: alpha(currentColor, 0.1);
+}
+
+/* "Show more" / "Show less" under a long post's text: a link-like button. */
+button.show-more {
+  padding: 2px 4px;
+  margin-left: -4px;
+  min-height: 0;
+  color: var(--accent-color);
+  font-weight: bold;
+}
+
+/* Community Notes under a post ("Readers added context"). */
+.community-note {
+  border: 1px solid alpha(currentColor, 0.15);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: alpha(var(--accent-bg-color), 0.06);
+}
+
+.community-note-icon {
+  color: var(--accent-color);
+}
+
+.community-note-text {
+  line-height: 1.16;
 }
 
 /* Motion. One-shot animations start when perch/motion.py adds their class. GTK skips all of them

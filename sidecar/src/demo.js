@@ -113,6 +113,29 @@ function tweet(n, kind, nested = false) {
 		t.fullText = `@${parent.tweetBy.userName} ${t.fullText}`;
 	}
 	if (nested) return t;
+	// A long post (a "note tweet") on Following: Perch shows its first lines and "Show more".
+	if (kind === 'following' && n === 7) {
+		t.fullText = [
+			'Some notes after a month of building a GTK 4 app in Python. A thread in one post:',
+			'1. Start with libadwaita widgets before writing your own. AdwNavigationView, AdwToolbarView and breakpoints cover most of what an app needs, and they come with the right animations and keyboard handling.',
+			'2. Measure, don’t guess. A widget’s minimum width decides how narrow your window can get; one homogeneous box can keep a whole app from fitting on a phone.',
+			'3. Keep long-running work off the main loop. Network and image decoding go to threads; results come back with GLib.idle_add.',
+			'4. Test with real input. Synthetic events skip the parts that break: focus, pointer grabs, gesture claims.',
+			'5. Respect “Reduce animation”. CSS animations and AdwAnimation already do — your own timers don’t.',
+			'That’s it. Happy hacking!',
+		].join('\n\n');
+	}
+	// A Community Note under one post on Following (as the sidecar parses X's birdwatch_pivot).
+	if (kind === 'following' && n === 1) {
+		const lead = 'Chronological timelines are the default on several clients, including this one. ';
+		t.communityNote = {
+			id: '1900000000000000001',
+			title: 'Readers added context',
+			text: `${lead}docs.flatpak.org/en/latest/`,
+			parts: [{ text: lead }, { text: 'docs.flatpak.org/en/latest/', url: 'https://docs.flatpak.org/en/latest/' }],
+			url: 'https://twitter.com/i/birdwatch/t/900007?source=6',
+		};
+	}
 	// Polls: one still open on Following, one that has ended (with your vote).
 	if (kind === 'following' && (n === 5 || n === 12)) {
 		t.poll = demoPoll(id, n === 12);
@@ -166,7 +189,9 @@ function notifications(cursor) {
 		['live_icon', [users[3]], 'GNOME Fan Club is hosting a Space: GTK app design hangout', 95, null],
 		// Community Notes asks for a rating: no people, the post it's about comes from its context text.
 		['birdwatch_icon', [], 'Community Notes needs your help: is this note on a post helpful?', 120, '900014'],
+		// Two follows in a row: Perch shows them as one ("Sam Okafor and Linus Ortega followed you").
 		['person_icon', [users[4]], 'Sam Okafor followed you', 300, null],
+		['person_icon', [users[1]], 'Linus Ortega followed you', 320, null],
 	];
 	return {
 		list: rows.map(([icon, from, message, minutes, post], i) => ({

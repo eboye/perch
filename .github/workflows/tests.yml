@@ -1,0 +1,57 @@
+name: Tests
+
+# Every push to main and every pull request: the sidecar's unit tests, then the UI tests
+# (tests/ui/run.py: the real app, from source, in demo mode — no X account or network needed —
+# driven with real mouse and keyboard input on a virtual display).
+#
+# Runs in an Arch Linux container: it has current GTK 4 and libadwaita (Perch needs libadwaita 1.7
+# or newer, which Ubuntu runners don't have).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Sidecar and UI tests
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 30
+    steps:
+      - name: Install GTK, libadwaita, Node.js and test tools
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git python python-gobject gtk4 libadwaita gtksourceview5 libspelling libsecret \
+            gstreamer gst-plugins-base gst-plugins-good \
+            xorg-server-xvfb xdotool dbus nodejs npm adwaita-fonts
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Sidecar unit tests
+        working-directory: sidecar
+        run: |
+          npm ci
+          npm test
+
+      - name: Build the sidecar
+        working-directory: sidecar
+        run: npm run build
+
+      - name: UI tests
+        run: python tests/ui/run.py
+
+      - name: Screenshots (when something failed)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-test-screenshots
+          path: tests/ui/out/
+          if-no-files-found: ignore

@@ -56,6 +56,7 @@ class NotificationRow(Gtk.ListBoxRow):
         self.icon = item.get("icon")
         # The people it's about (first one opens when there's no post or usable link).
         self.people = [users[uid] for uid in item.get("from") or [] if uid in users]
+        self.follow_group = bool(item.get("followGroup"))  # several new followers: opens your Followers
         self.item = item  # (saved for the next start, with ``people``; see NotificationsView.saved_extra)
         super().__init__(activatable=bool(self.post_id or self.url))
         self.add_css_class("tweet")
@@ -120,11 +121,31 @@ def _people_count(item: dict) -> int:
     return max(shown, 1 + int(match.group(1))) if match else max(shown, 1)
 
 
+_FOLLOWED = re.compile(r"\bfollowed you$")
+
+
+def _is_follow(item: dict) -> bool:
+    return item.get("icon") == "person_icon" and bool(_FOLLOWED.search((item.get("message") or "").strip()))
+
+
 def group_notifications(items: list[dict], users: dict) -> list[dict]:
-    """Merge likes (and reposts) of the same post into one entry, newest first, with everyone in it."""
+    """Merge likes (and reposts) of the same post into one entry, newest first, with everyone in it;
+    and follows that come one after another ("Ana, Marko and 3 others followed you")."""
     merged: list[dict] = []
     by_key: dict[tuple, dict] = {}
+    follows: dict | None = None  # the follow group being added to (follows next to each other)
     for item in items:
+        if _is_follow(item):
+            if follows is None:
+                follows = {**item, "from": list(item.get("from") or []), "parts": [item], "followGroup": True}
+                by_key[("follow", len(merged))] = follows
+                merged.append(follows)
+            else:
+                follows["parts"].append(item)
+                follows["from"] += [uid for uid in item.get("from") or [] if uid not in follows["from"]]
+                follows["receivedAt"] = max(follows.get("receivedAt") or "", item.get("receivedAt") or "")
+            continue
+        follows = None  # anything in between starts a new group
         verb = _GROUPED.get(item.get("icon") or "")
         post = post_id_for(item)
         key = (item.get("icon"), post)
@@ -143,18 +164,29 @@ def group_notifications(items: list[dict], users: dict) -> list[dict]:
         group["postText"] = group.get("postText") or item.get("postText")
     for group in by_key.values():
         parts = group.pop("parts")
+        follows = group.get("followGroup")
         if len(parts) > 1:
             total = sum(_people_count(part) for part in parts)
             names = [(users.get(uid) or {}).get("fullName") or "Someone" for uid in group["from"][:2]]
-            verb = _GROUPED[group["icon"]]
             others = total - len(names)
             if others <= 0:
                 who = " and ".join(names)
             else:
                 who = f"{', '.join(names)} and {others} other{'s' if others != 1 else ''}"
-            group["message"] = f"{who} {verb} your post"
+            group["message"] = f"{who} followed you" if follows else f"{who} {_GROUPED[group['icon']]} your post"
+        if follows and _people_count(group) <= 1 and len(parts) == 1:
+            group.pop("followGroup")  # one person: the row opens their profile, as before
     return merged
 
+
+# The filters' icons on a narrow window (same icons as the notifications they keep).
+_FILTER_ICONS = {
+    "mentions": "mail-reply-sender-symbolic",
+    "likes": "emote-love-symbolic",
+    "reposts": "media-playlist-repeat-symbolic",
+    "follows": "avatar-default-symbolic",
+    "notes": "emoji-people-symbolic",
+}
 
 # Filters over the All list (no extra requests): which notification icons each one keeps.
 _FILTERS = {"likes": {"heart_icon"}, "reposts": {"retweet_icon"}, "follows": {"person_icon"}, "notes": {"birdwatch_icon"}}
@@ -179,14 +211,26 @@ class NotificationsView(PagedListView):
         self.newest_at = ""
         switch = Adw.ToggleGroup(halign=Gtk.Align.CENTER, margin_top=10, margin_bottom=4)
         switch.add_css_class("round")
+        self._toggles: list[tuple[Adw.Toggle, str, str | None]] = []
         for name, label in (("all", "All"), ("mentions", "Mentions"), ("likes", "Likes"), ("reposts", "Reposts"), ("follows", "Follows"), ("notes", "Notes")):
-            switch.add(Adw.Toggle(name=name, label=label))
+            toggle = Adw.Toggle(name=name, label=label, tooltip=label)
+            switch.add(toggle)
+            self._toggles.append((toggle, label, _FILTER_ICONS.get(name)))
         switch.set_active_name("all")
         switch.connect("notify::active-name", lambda group, _p: self.set_mode(group.get_active_name()))
         self.set_header(switch)
         self._list.set_filter_func(self._keep_row)
         self._placeholder = Gtk.Label(label=self.empty_label, margin_top=24, margin_bottom=24, css_classes=["dim-label"])
         self._list.set_placeholder(self._placeholder)
+
+    def set_compact(self, compact: bool) -> None:
+        """Phone width: the filters as icons ("All" stays a word), so none is cut to "M…"; their
+        names stay as tooltips and for screen readers."""
+        for toggle, label, icon in self._toggles:
+            if icon is None:
+                continue
+            toggle.set_label(None if compact else label)
+            toggle.set_icon_name(icon if compact else None)
 
     @property
     def empty_label(self) -> str:  # noqa: D401 - read by PagedListView
@@ -255,10 +299,12 @@ class NotificationsView(PagedListView):
         if isinstance(row, TweetRow):
             row.activate_post()
             return
-        # Everything opens in Perch: likes, reposts, replies and mentions → the post; follows → the
-        # profile; Spaces → the Space; others ("new posts from …", which link only an internal X
+        # Everything opens in Perch: likes, reposts, replies and mentions → the post; a follow → the
+        # profile (several → your Followers); Spaces → the Space; others ("new posts from …", which link only an internal X
         # path) → the person they're about. The browser only for a link that isn't X at all.
-        if row.post_id:
+        if row.follow_group:
+            self._controller.open_my_followers()
+        elif row.post_id:
             self._controller.open_tweet_by_id(row.post_id, fallback_url=row.url)
         elif row.url and fmt.x_link_target(row.url):
             self._controller.open_link(row.url)

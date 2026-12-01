@@ -6,3 +6,6 @@ sidecar/dist/
 .flatpak-repo/
 .playwright-mcp/
 *.flatpak
+
+# UI test screenshots
+tests/ui/out/

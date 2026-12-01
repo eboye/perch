@@ -27,7 +27,7 @@ Timelines, notifications, direct messages and Spaces — in a fast, keyboard-fri
 **Reading**
 - Following and For You timelines, with a “new posts” pill that adds new posts in place
 - Post pages with the reply chain, replies, edit history, quotes, and who liked or reposted
-- Polls with live results and voting; link previews; Spaces cards
+- Polls with live results and voting; link previews; Spaces cards; Community Notes under posts
 - Photo, video and GIF viewer with zoom and swipeable galleries
 - Profiles with posts, replies, media, likes and highlights; followers and following lists
 - Search for posts and people, with filters (from, minimum likes, dates, language, no replies) and saved searches
@@ -43,21 +43,22 @@ Timelines, notifications, direct messages and Spaces — in a fast, keyboard-fri
 
 **Messages and notifications**
 - Direct messages with photos, GIFs, replies, reactions, an unread filter and earlier history
-- Notifications grouped per post, with an excerpt, filterable by mentions, likes, reposts, follows and Community Notes
+- Notifications grouped per post (and new followers together), with an excerpt, filterable by mentions, likes, reposts, follows and Community Notes
 - Desktop notifications for the kinds you choose, and an unread count on the dock icon
 
 **Spaces**
 - Listen to live Spaces and replays without leaving the app
 
 **Desktop integration**
-- Adaptive layout from phone to desktop width; follows the system light/dark style live
+- Adaptive layout from phone width (360 px) to desktop; follows the system light/dark style live
+- Smooth transitions and small animations, off when Reduce Animation is on
 - Keeps running in the dock when closed, and remembers its size, tab and your place in the timeline
 - Opens X links in the app: <kbd>Ctrl</kbd>+<kbd>L</kbd>, `perch <link>`, or `twitter://` links
 - Several accounts, muted words, muted and blocked accounts
 - Screen reader labels and keyboard navigation throughout
 
 **Reliability**
-- Opens instantly on your saved timelines, and keeps showing them when X can't be reached
+- Opens instantly on what every tab last showed, and keeps showing it when X can't be reached
 - Backs off automatically while X rate limits, and serves recent copies in the meantime
 - Optional crash reports you can review and send yourself
 
@@ -142,7 +143,7 @@ opens is GitHub, and only when you choose to report a crash.
 | API keys | Your keyring | One entry per account; removed on Sign Out |
 | Settings, drafts, saved searches | `~/.var/app/io.github.eboye.Perch/config/perch` | |
 | Recent answers from X | Memory only | About a minute for timelines, 15 s for messages and notifications |
-| Saved timelines | `…/cache/perch/snapshots/<account>` | The last ~150 posts of Following and For You, and your place in them |
+| Saved tabs | `…/cache/perch/snapshots/<account>` | What each tab last showed (Following, For You, pinned lists: ~150 posts and your place; notifications; message previews); deleted on Sign Out |
 | Images | `…/cache/perch/images` | Trimmed to 300 MB by default (adjustable in Preferences) |
 | Crash reports | `…/cache/perch/crash` | Kinds of steps only — never posts, names, messages or links |
 
@@ -174,7 +175,14 @@ videos) and Node.js; libspelling is optional (spell checking).
 npm --prefix sidecar ci && npm --prefix sidecar run build   # build the bridge
 PERCH_DEMO=1 python3 -m perch                               # run with offline demo data, no account
 npm --prefix sidecar test                                   # bridge unit tests
+python3 tests/ui/run.py                                     # UI tests (or name some: run.py narrow motion)
 ```
+
+The UI tests in `tests/ui/scenarios/` drive the real app — from source, in demo mode — with real
+mouse and keyboard input on a private virtual display (they need `Xvfb`, `xdotool` and
+`dbus-run-session`). They check what you'd see: pages opening, layouts fitting at phone width,
+animations running (measured frame by frame) and stopping with Reduce Animation, tabs reopening on
+their saved copies. Each push runs them on GitHub; failures attach screenshots.
 
 Useful environment variables:
 

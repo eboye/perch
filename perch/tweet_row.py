@@ -2,7 +2,7 @@
 
 import html
 
-from gi.repository import Adw, Gdk, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, Graphene, Gsk, Gtk, Pango
 
 from perch import format as fmt
 from perch import images, motion
@@ -345,7 +345,7 @@ class _CountButton(Gtk.Button):
         self.add_css_class("flat")
         self.add_css_class("tweet-action")
         self._active_class = active_class
-        box = Gtk.Box(spacing=6)
+        box = Gtk.Box(css_classes=["tweet-action-box"])  # (icon | count; the gap is in style.css)
         box.append(Gtk.Image.new_from_icon_name(icon))
         self._count = _label("", "numeric")
         box.append(self._count)
@@ -365,11 +365,132 @@ class _CountButton(Gtk.Button):
         self.update_property([Gtk.AccessibleProperty.LABEL], [f"{action}, {count}" if count else action])
 
 
+class _ClampHeight(Gtk.LayoutManager):
+    """Shows only the top ``limit`` pixels of its one child while ``collapsed`` (the rest is cut
+    off), when there's at least ``slack`` more of it — so "Show more" never hides just a line.
+    ``on_overflow(bool)`` is told (after layout) whether anything is cut off at the current width."""
+
+    def __init__(self, limit: int, slack: int, on_overflow):
+        super().__init__()
+        self.limit, self.slack = limit, slack
+        self.collapsed = True
+        self._on_overflow = on_overflow
+        self._overflows: bool | None = None
+
+    def do_get_request_mode(self, _widget):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def _cuts(self, natural: int) -> bool:
+        return natural > self.limit + self.slack
+
+    def do_measure(self, widget, orientation, for_size):
+        child = widget.get_first_child()
+        if child is None:
+            return 0, 0, -1, -1
+        minimum, natural = child.measure(orientation, for_size)[:2]
+        if orientation == Gtk.Orientation.VERTICAL and self.collapsed and self._cuts(natural):
+            return min(minimum, self.limit), self.limit, -1, -1
+        return minimum, natural, -1, -1
+
+    def do_allocate(self, widget, width, height, _baseline):
+        child = widget.get_first_child()
+        if child is None:
+            return
+        full = child.measure(Gtk.Orientation.VERTICAL, width)[1]
+        child.allocate(width, max(height, full), -1, None)  # (taller than us when collapsed: clipped)
+        overflows = self._cuts(full)
+        if overflows != self._overflows:
+            self._overflows = overflows
+            # (Not during layout: showing or hiding the button resizes the row.)
+            GLib.idle_add(lambda: self._on_overflow(overflows) and False)
+
+
+class _LongText(Gtk.Box):
+    """A post's text, cut to about nine lines on timelines when it's longer, with "Show more" /
+    "Show less" under it (the button is there only when something is hidden)."""
+
+    LIMIT = 200  # px of text shown collapsed (about nine lines)
+    SLACK = 44  # only collapse when at least two more lines would be hidden
+
+    def __init__(self, body: Gtk.Widget):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self._clip = Gtk.Box(overflow=Gtk.Overflow.HIDDEN)
+        self._layout = _ClampHeight(self.LIMIT, self.SLACK, self._on_overflow)
+        self._clip.set_layout_manager(self._layout)
+        self._clip.append(body)
+        self.append(self._clip)
+        self._button = Gtk.Button(label="Show more", halign=Gtk.Align.START, visible=False, css_classes=["flat", "show-more"])
+        self._button.connect("clicked", lambda *_: self.set_expanded(self._layout.collapsed))
+        self.append(self._button)
+
+    @property
+    def expanded(self) -> bool:
+        return not self._layout.collapsed
+
+    def set_expanded(self, expanded: bool) -> None:
+        self._layout.collapsed = not expanded
+        self._button.set_label("Show less" if expanded else "Show more")
+        self._clip.queue_resize()
+
+    def _on_overflow(self, overflows: bool) -> None:
+        # Expanded, it stays offered (to collapse again); collapsed, only when something's hidden.
+        self._button.set_visible(overflows)
+
+
+class EvenColumns(Gtk.LayoutManager):
+    """Children in equal columns, left-aligned in each (so the buttons line up from post to post),
+    while there's room; on a narrow window they pack tighter instead of needing n × the widest
+    (what a homogeneous Gtk.Box needs at least, which kept Perch from getting narrower)."""
+
+    def do_get_request_mode(self, _widget):
+        return Gtk.SizeRequestMode.CONSTANT_SIZE
+
+    def _children(self, widget):
+        child = widget.get_first_child()
+        while child is not None:
+            if child.should_layout():
+                yield child
+            child = child.get_next_sibling()
+
+    def do_measure(self, widget, orientation, for_size):
+        sizes = [child.measure(orientation, -1)[:2] for child in self._children(widget)]
+        if not sizes:
+            return 0, 0, -1, -1
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            minimum = sum(m for m, _n in sizes)
+            natural = max(n for _m, n in sizes) * len(sizes)
+            return minimum, max(minimum, natural), -1, -1
+        return max(m for m, _n in sizes), max(n for _m, n in sizes), -1, -1
+
+    def do_allocate(self, widget, width, height, _baseline):
+        children = list(self._children(widget))
+        if not children:
+            return
+        mins = [child.measure(Gtk.Orientation.HORIZONTAL, -1)[0] for child in children]
+        column = width / len(children)
+        if all(m <= column for m in mins):
+            starts = [round(i * column) for i in range(len(children))]  # even columns
+        else:
+            # Too narrow for even columns: each gets its minimum, plus an equal share of what's left.
+            spare = max(0, width - sum(mins)) / len(children)
+            starts, x = [], 0.0
+            for m in mins:
+                starts.append(round(x))
+                x += m + spare
+        for i, child in enumerate(children):
+            end = starts[i + 1] if i + 1 < len(children) else width
+            natural = child.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
+            child_width = max(mins[i], min(natural, end - starts[i]))
+            transform = Gsk.Transform().translate(Graphene.Point().init(starts[i], 0))
+            child.allocate(child_width, height, -1, transform)
+
+
 class ActionBar(Gtk.Box):
     """Reply / repost / like / views / bookmark, with optimistic toggles through the controller."""
 
     def __init__(self, tweet: dict, controller):
-        super().__init__(homogeneous=True)
+        super().__init__()
+        self.set_layout_manager(EvenColumns())
         self.add_css_class("tweet-stats")
         self._tweet = tweet
         self._controller = controller
@@ -384,7 +505,7 @@ class ActionBar(Gtk.Box):
         self._like = _CountButton("emote-love-symbolic", "Like", "liked")
         self._like.connect("clicked", lambda *_: self._toggle("liked", "likeCount", "like", "unlike"))
 
-        views = Gtk.Box(spacing=6, halign=Gtk.Align.START, valign=Gtk.Align.CENTER, margin_start=10)
+        views = Gtk.Box(halign=Gtk.Align.START, valign=Gtk.Align.CENTER, css_classes=["tweet-views", "tweet-action-box"])
         views.add_css_class("dim-label")
         views.set_tooltip_text(f"{tweet.get('viewCount') or 0:,} views")
         views.append(Gtk.Image.new_from_icon_name("view-reveal-symbolic"))
@@ -471,7 +592,7 @@ def _space_card(space_id: str, controller) -> Gtk.Widget:
     card.append(icon)
     text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
     text.append(_label("Space", "heading"))
-    text.append(_label("Live audio conversation", "dim-label", "caption"))
+    text.append(_label("Live audio conversation", "dim-label", "caption", ellipsize=Pango.EllipsizeMode.END))
     card.append(text)
     listen = Gtk.Button(label="Listen", valign=Gtk.Align.CENTER)
     listen.add_css_class("pill")
@@ -600,6 +721,43 @@ class _WidePicture(FocalPicture):
             height = round(for_size / self._ratio)
             return height, height, -1, -1
         return 0, 0, -1, -1
+
+
+def note_markup(note: dict) -> str:
+    """A Community Note's text as Pango markup: its parts, links where X marked them."""
+    out = []
+    for part in note.get("parts") or [{"text": note.get("text") or ""}]:
+        text = GLib.markup_escape_text(part.get("text") or "")
+        url = part.get("url") or ""
+        out.append(f'<a href="{GLib.markup_escape_text(url)}">{text}</a>' if url.startswith(("https://", "http://")) else text)
+    return "".join(out)
+
+
+def community_note_card(note: dict, controller=None) -> Gtk.Widget:
+    """The context readers added to a post (Community Notes), as X shows it under the post: its
+    title, the note with its links, and a link to the note on X (where notes are rated)."""
+    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["community-note"])
+    title = Gtk.Box(spacing=8)
+    icon = Gtk.Image.new_from_icon_name("emoji-people-symbolic")
+    icon.add_css_class("community-note-icon")
+    title.append(icon)
+    title.append(_label(note.get("title") or "Readers added context", "heading", wrap=True, hexpand=True))
+    card.append(title)
+    text = _label("", "community-note-text", wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, use_markup=True, selectable=False)
+    text.set_markup(note_markup(note))
+    card.append(text)
+    links = [text]
+    if url := note.get("url"):
+        rate = _label("", "caption", use_markup=True)
+        rate.set_markup(f'<a href="{GLib.markup_escape_text(url)}">Rate it on X</a>')
+        rate.set_tooltip_text("Community Notes are rated on X")
+        card.append(rate)
+        links.append(rate)
+    for label in links:
+        if controller is not None and hasattr(controller, "open_link"):
+            label.connect("activate-link", lambda _label, uri: controller.open_link(uri))
+    card.update_property([Gtk.AccessibleProperty.LABEL], [f"{note.get('title') or 'Readers added context'}: {note.get('text') or ''}"])
+    return card
 
 
 def link_card(card: dict, controller=None) -> Gtk.Widget:
@@ -754,6 +912,7 @@ class TweetRow(Gtk.ListBoxRow):
     def __init__(self, tweet: dict, controller, detailed: bool = False):
         super().__init__(activatable=not detailed)
         self.add_css_class("tweet")
+        self.long_text: _LongText | None = None  # a long post's text, collapsible (timelines)
         if detailed:
             self.add_css_class("tweet-detail")
         shown = tweet.get("retweetedTweet") or tweet
@@ -776,7 +935,7 @@ class TweetRow(Gtk.ListBoxRow):
             repost.append(_label(f"{reposter} reposted", ellipsize=Pango.EllipsizeMode.END))
             outer.append(repost)
 
-        row = Gtk.Box(spacing=12)
+        row = Gtk.Box(css_classes=["tweet-main"])  # (avatar | post; the gap is in style.css)
         avatar = Adw.Avatar(size=44, text=user.get("fullName") or user.get("userName") or "", show_initials=True)
         avatar.set_valign(Gtk.Align.START)
         _set_avatar(avatar, user)
@@ -788,7 +947,9 @@ class TweetRow(Gtk.ListBoxRow):
         self.promoted = bool(tweet.get("promoted"))
         content.append(_header(user, shown.get("createdAt"), controller, edited=bool(shown.get("edited")), menu=menu, ad=self.promoted))
         if body := _body(shown, controller):
-            content.append(body)
+            # Long posts are cut to about nine lines on timelines ("Show more"); in full on their page.
+            self.long_text = None if detailed else _LongText(body)
+            content.append(self.long_text or body)
         # X's translation, under the original once asked for (⋯ → Translate Post).
         self._translation = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, visible=False, css_classes=["translation"])
         content.append(self._translation)
@@ -802,6 +963,8 @@ class TweetRow(Gtk.ListBoxRow):
             content.append(_space_card(space_id, controller))
         if shown.get("quoted"):
             content.append(_clickable_quote(quoted_card(shown["quoted"], controller), shown["quoted"], controller))
+        if shown.get("communityNote"):
+            content.append(community_note_card(shown["communityNote"], controller))
         if detailed:
             content.append(_detail_stats(shown, controller))
         self.actions = ActionBar(shown, controller)

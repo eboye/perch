@@ -18,6 +18,7 @@ const inbox = require('./inbox');
 const demo = require('./demo');
 const { ResponseCache, isNetworkError } = require('./cache');
 const { expandLinks, parseLinkCard } = require('./links');
+const { parseNote } = require('./notes');
 const ads = require('./ads');
 const { mediaInfo, uploadChunked } = require('./media');
 const { parsePoll, voteForm, pollCardData, VOTE_URL, CREATE_URL } = require('./poll');
@@ -777,6 +778,8 @@ function serializeTweet(tweet) {
 		const linkCard = parseLinkCard(tweet.raw?.card, tweet.raw);
 		if (linkCard) out.linkCard = linkCard;
 	}
+	const note = parseNote(tweet.raw);
+	if (note) out.communityNote = note;
 	if (tweet.quoted) out.quoted = serializeTweet(tweet.quoted);
 	if (tweet.retweetedTweet) out.retweetedTweet = serializeTweet(tweet.retweetedTweet);
 	return out;

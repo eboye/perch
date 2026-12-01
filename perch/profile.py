@@ -202,7 +202,8 @@ class ProfilePage(Adw.NavigationPage):
         info.append(meta)
 
         # Following / Followers are buttons (screen readers name them; links in a label they don't).
-        counts = Gtk.Box(spacing=14, margin_top=2, css_classes=["profile-counts"])
+        # (Wraps onto a second line when the window is narrow.)
+        counts = Adw.WrapBox(child_spacing=14, line_spacing=2, margin_top=2, css_classes=["profile-counts"])
         self._count_buttons = {}
         for kind, word, tooltip in (("following", "Following", "See who they follow"), ("followers", "Followers", "See their followers")):
             text = Gtk.Label(use_markup=True)

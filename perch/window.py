@@ -177,7 +177,8 @@ class PerchWindow(Adw.ApplicationWindow):
 
         header = Adw.HeaderBar()
         # Wide: tabs in the header. Narrow: app title in the header, tabs in the bottom bar.
-        self._title_stack = Gtk.Stack()
+        # (Sized by the page shown: the whole switcher's width would keep the window from narrowing.)
+        self._title_stack = Gtk.Stack(hhomogeneous=False)
         self._title_stack.add_named(Adw.ViewSwitcher(stack=self._stack, policy=Adw.ViewSwitcherPolicy.WIDE), "switcher")
         self._title_stack.add_named(Adw.WindowTitle(title=APP_NAME), "title")
         header.set_title_widget(self._title_stack)
@@ -212,6 +213,16 @@ class PerchWindow(Adw.ApplicationWindow):
         breakpoint.add_setter(bottom, "reveal", True)
         breakpoint.add_setter(self._title_stack, "visible-child-name", "title")
         self.add_breakpoint(breakpoint)
+        # Phone width (down to 360px): no title (the tabs at the bottom say where you are) and
+        # tighter posts and buttons (the "compact" style in style.css). (When both match, the last
+        # breakpoint added applies, so it repeats the bottom bar.)
+        self._title_stack.add_named(Gtk.Box(), "none")
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 420sp"))
+        narrow.add_setter(bottom, "reveal", True)
+        narrow.add_setter(self._title_stack, "visible-child-name", "none")
+        narrow.connect("apply", lambda *_: self._set_compact(True))
+        narrow.connect("unapply", lambda *_: self._set_compact(False))
+        self.add_breakpoint(narrow)
 
         # Conversations (and anything else that needs a back button) are pushed on top of "home".
         self._nav = Adw.NavigationView()
@@ -220,6 +231,11 @@ class PerchWindow(Adw.ApplicationWindow):
         self._nav.connect("notify::visible-page", lambda nav, _p: crash.note(f"page {_page_kind(nav.get_visible_page())}"))
         self._nav.add(Adw.NavigationPage(child=view, title=APP_NAME, tag="home"))
         return self._nav
+
+    def _set_compact(self, compact: bool) -> None:
+        """Phone width on or off: the "compact" style (style.css), and the notification filters as icons."""
+        (self.add_css_class if compact else self.remove_css_class)("compact")
+        self._views["notifications"].set_compact(compact)
 
     def _rebuild_menu(self) -> None:
         self._menu.remove_all()
@@ -623,6 +639,11 @@ class PerchWindow(Adw.ApplicationWindow):
             f"{kind}-{user['id']}",
             lambda: PeoplePage(self, f"{kind}-{user['id']}", title, f"@{handle}", "user.connections", {"id": user["id"], "kind": kind}, empty),
         )
+
+    def open_my_followers(self) -> None:
+        """Your Followers (a notification about several new followers)."""
+        if self._me:
+            self.open_connections(self._me, "followers")
 
     def open_engagers(self, tweet: dict, kind: str) -> None:
         """Who liked (``kind='likers'``) or reposted (``'retweeters'``) a post."""
